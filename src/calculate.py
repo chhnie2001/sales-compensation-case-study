@@ -37,10 +37,28 @@ def group(data,key):
     for r in data:g[key(r)].append(r)
     return g
 OG=group(OPP,lambda r:r['crm_account_id']); SG=group(SHIFTS,lambda r:APPCRM[r['app_account_id']]); BG=group(BILL,lambda r:BILLCRM[r['billing_account_id']])
+def validate_manager_hierarchy():
+    """Reject roster cycles before payouts, including manager-only cycles."""
+    parents = {r['hr_id']: HR[r['hr_id']]['Manager - ID'] for r in ROSTER}
+    checked = set()
+    for employee in parents:
+        path = []
+        visiting = set()
+        while employee in parents and employee not in checked:
+            if employee in visiting:
+                cycle = path[path.index(employee):] + [employee]
+                raise ValueError('Manager cycle: ' + ' -> '.join(cycle))
+            visiting.add(employee)
+            path.append(employee)
+            employee = parents[employee]
+        checked.update(visiting)
+
+
 def validate_source():
     for data,key,label in [(ROSTER,'hr_id','roster HR'),(ROSTER,'crm_owner_id','roster CRM'),(rows('2. HR Export'),'hr_id','HR'),(MAP,'crm_account_id','map CRM'),(MAP,'app_account_id','map app'),(MAP,'billing_account_id','map billing'),(OPP,'opportunity_id','opportunity'),(SHIFTS,'shift_id','shift')]:
         keys=[r[key] for r in data]
         if None in keys or len(set(keys))!=len(keys):raise ValueError('Missing or duplicate source key: '+label)
+    validate_manager_hierarchy()
     for cid,g in OG.items():
         for key in ['account_type','net_terms','segment','charge_rate_per_shift','pay_rate_per_shift','crm_owner_id','closed_by_owner_id']:
             if len({r[key] for r in g})!=1:raise ValueError(f'Conflicting account property {cid}: {key}; review before payroll')
@@ -54,6 +72,7 @@ def calculate(month='2026-06', *, accept_reversed=False, latest_go_live=False, d
               ramp_dates=None, month_end_ramp=False, exclude_accounts=(), gtm_worked=False, trace_rows=False, ignore_employment=False, exclude_pre_anchor=False, carry_pre_hire=False):
     start=date(month+'-01'); days=calendar.monthrange(start.year,start.month)[1];end=start+dt.timedelta(days=days-1)
     prev=(start-dt.timedelta(days=1)).strftime('%Y-%m'); ramp_dates=ramp_dates or {}
+    validate_manager_hierarchy()
     account=[]; events=[]; trace=[]
     for cid,opps in OG.items():
         wins=[r for r in opps if r['opportunity_stage']=='Closed Won' or (accept_reversed and r['closed_won_date'])]
@@ -145,9 +164,8 @@ def calculate(month='2026-06', *, accept_reversed=False, latest_go_live=False, d
     rh={r['hr_id']:r for r in reps}
     for ic in reps:
         if ic['role'] not in ICS:continue
-        manager=ic['manager'];seen=set()
+        manager=ic['manager']
         while manager in rh:
-            assert manager not in seen,'Manager cycle';seen.add(manager)
             target=rh[manager];metric='new_rollup' if 'Account Executive' in ic['role'] else 'existing_rollup'
             target[metric]+=ic['manager_credit'];manager=target['manager']
     for r in reps:
