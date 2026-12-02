@@ -10,7 +10,7 @@ A portfolio adaptation of Charlie Nie's Clipboard Health sales-compensation case
 - [Case-study approach and decisions](docs/CASE_STUDY.md)
 - [Verified synthetic results](outputs/REPORT.md)
 - [Calculation engine](src/calculate.py)
-- [11 automated checks](tests/test_demo.py)
+- [Automated checks](tests)
 - [Data provenance and publication boundary](docs/DATA_PROVENANCE.md)
 
 ## The analytical problem
@@ -62,7 +62,7 @@ The public calculation engine is adapted from the final November 11 submission-r
 
 ## Limitations
 
-This is a bounded case-study model, not production payroll software. It is not an effective-dated ownership engine, it cannot establish that an extract is complete, and it cannot approve compensation policy. Partial-month AM handling in the engine is provisional and not exercised by the demo; do not use it without an approved policy. Manager hierarchy cycles fail instead of being silently accepted. The public example is for June 2026 only, not a general live-data refresh system. CSV/JSON outputs are not the original formula workbook, and no native Excel/LibreOffice validation is claimed for this edition.
+This is a bounded case-study model, not production payroll software. It is not an effective-dated ownership engine, it cannot establish that an extract is complete, and it cannot approve compensation policy. Partial-month AM handling in the engine is provisional and not exercised by the demo; do not use it without an approved policy. Manager hierarchy cycles fail before calculating payouts, including cycles among managers with no reporting reps. The public example is for June 2026 only, not a general live-data refresh system. CSV/JSON outputs are not the original formula workbook, and no native Excel/LibreOffice validation is claimed for this edition.
 
 ## Publication scope
 
