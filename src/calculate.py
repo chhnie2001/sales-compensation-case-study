@@ -4,7 +4,9 @@ All source rows retain original workbook row numbers. No source files are edited
 import argparse, calendar, collections, csv, datetime as dt, json, os,re,hashlib
 from pathlib import Path
 R=Path(os.environ.get('CLIPBOARD_CASE_ROOT',Path(__file__).resolve().parent))
-D=json.loads((R/'working/source_data.json').read_text())
+CALCULATION_INPUT='working/source_data.json'
+CALCULATION_INPUT_BYTES=(R/CALCULATION_INPUT).read_bytes()
+D=json.loads(CALCULATION_INPUT_BYTES)
 SOURCE_ROWS=json.loads((R/'working/source_row_numbers.json').read_text()) if (R/'working/source_row_numbers.json').exists() else {}
 def date(v): return dt.date.fromisoformat(v) if v else None
 def rows(name):
@@ -186,10 +188,23 @@ if __name__=='__main__':
     coverage=json.loads((R/'working/source_coverage.json').read_text()) if (R/'working/source_coverage.json').exists() else dict(complete_through='2026-06-30',basis='Synthetic demonstration coverage')
     requested_end=date(args.month+'-01')+dt.timedelta(days=calendar.monthrange(int(args.month[:4]),int(args.month[5:]))[1]-1)
     if str(requested_end)>coverage['complete_through']:raise SystemExit('Source coverage has not been confirmed through the requested month end; refresh complete exports first.')
+    archived_input='source/synthetic_data.json'
+    archived_sha=hashlib.sha256((R/archived_input).read_bytes()).hexdigest()
+    calculation_sha=hashlib.sha256(CALCULATION_INPUT_BYTES).hexdigest()
     a,e,r,t=calculate(args.month,trace_rows=True)
     for name,data in [('accounts',a),('credit_events',e),('rep_calculation',r),('shift_trace',t)]:export(name,data)
     (R/'working/plan_parameters.json').write_text(json.dumps(dict(ramp=RAMP,bands=BANDS,spiff=SPIFF)))
-    (R/'working/run_metadata.json').write_text(json.dumps({'month':args.month,'available_worked_month':available,'source_coverage':coverage,'source_workbook':'source/synthetic_data.json','source_sha256':hashlib.sha256((R/'source/synthetic_data.json').read_bytes()).hexdigest(),'status':'reconstructed entitlement, not cash paid'}))
+    (R/'working/run_metadata.json').write_text(json.dumps({
+        'month': args.month,
+        'available_worked_month': available,
+        'source_coverage': coverage,
+        'source_workbook': archived_input,
+        'source_sha256': archived_sha,
+        'calculation_input': CALCULATION_INPUT,
+        'calculation_input_sha256': calculation_sha,
+        'calculation_input_matches_source': calculation_sha == archived_sha,
+        'status': 'reconstructed entitlement, not cash paid',
+    }))
     print('Accounts',len(a),'events',len(e),'reps',len(r),'trace',len(t))
     print('Current-plan reconstructed USD',sum(x['commission_usd'] for x in r),'Repriced',sum(x['repriced_usd'] for x in r),'Delta',sum(x['repricing_delta'] for x in r))
     for x in sorted(r,key=lambda x:x['commission_usd'],reverse=True)[:8]:print(x['name'],x['commission_usd'],x['paid_credit'],x['new_rollup'])

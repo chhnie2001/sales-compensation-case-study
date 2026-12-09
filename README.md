@@ -32,6 +32,10 @@ Use a new output directory for each run. The runner refuses to overwrite earlier
 
 Each run produces JSON and CSV files for account calculations, credited events, representative payouts and source-row traces, plus a concise Markdown report. The committed `outputs/` files were produced by an actual run of this demo.
 
+For reproducibility, `working/run_metadata.json` records separate SHA-256
+fingerprints for the archived synthetic source and the exact working JSON
+used in the calculation, and indicates whether the two files match.
+
 ## Demonstrated results (synthetic only)
 
 | Metric | Result |
