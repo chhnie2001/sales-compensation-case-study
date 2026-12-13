@@ -1,7 +1,7 @@
 """Auditable commission reconstruction. JSON/CSV working outputs, not a final workbook.
 All source rows retain original workbook row numbers. No source files are edited.
 """
-import argparse, calendar, collections, csv, datetime as dt, json, os,re,hashlib
+import argparse, calendar, collections, csv, datetime as dt, json, os,re,hashlib,math
 from pathlib import Path
 R=Path(os.environ.get('CLIPBOARD_CASE_ROOT',Path(__file__).resolve().parent))
 CALCULATION_INPUT='working/source_data.json'
@@ -21,7 +21,6 @@ def export(name,data):
 ROSTER=rows('1. Sales Roster'); HR={r['hr_id']:r for r in rows('2. HR Export')}
 CRM={r['crm_owner_id']:dict(r,hr=HR[r['hr_id']]) for r in ROSTER}
 COMP={r['Role']:r for r in rows('5. Compensation')}
-FX={r['Country Code']:r for r in rows('3. Exchange Rates')}
 OPP=rows('8. Opportunity Export'); SHIFTS=rows('9. App Export'); BILL=rows('10. Billing Export')
 MAP=rows('7. Opportunity to ID Mapping'); BYCRM={r['crm_account_id']:r for r in MAP}
 APPCRM={r['app_account_id']:r['crm_account_id'] for r in MAP}; BILLCRM={r['billing_account_id']:r['crm_account_id'] for r in MAP}
@@ -56,6 +55,37 @@ def validate_manager_hierarchy():
         checked.update(visiting)
 
 
+def fx_country_key(value, context):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f'Missing or invalid FX country code in {context}')
+    return value.strip().upper()
+
+
+def load_fx_rates():
+    """Build a validated FX lookup without changing numeric values or output rounding."""
+    rates = {}
+    for row in rows('3. Exchange Rates'):
+        source = f"exchange-rate row {row['source_row']}"
+        country = fx_country_key(row.get('Country Code'), source)
+        if country in rates:
+            first = rates[country]['source_row']
+            raise ValueError(f'Duplicate FX country code {country} in rows {first} and {row["source_row"]}')
+        rate = row.get('1 USD =')
+        valid_rate = type(rate) in (int, float) and rate > 0
+        if valid_rate:
+            try:
+                valid_rate = math.isfinite(rate)
+            except OverflowError:
+                valid_rate = False
+        if not valid_rate:
+            raise ValueError(f'FX rate for {country} in {source} must be a finite positive number')
+        currency = row.get('Code')
+        if not isinstance(currency, str) or not currency.strip():
+            raise ValueError(f'Missing or invalid FX currency code for {country} in {source}')
+        rates[country] = row
+    return rates
+
+
 def validate_source():
     for data,key,label in [(ROSTER,'hr_id','roster HR'),(ROSTER,'crm_owner_id','roster CRM'),(rows('2. HR Export'),'hr_id','HR'),(MAP,'crm_account_id','map CRM'),(MAP,'app_account_id','map app'),(MAP,'billing_account_id','map billing'),(OPP,'opportunity_id','opportunity'),(SHIFTS,'shift_id','shift')]:
         keys=[r[key] for r in data]
@@ -75,6 +105,15 @@ def calculate(month='2026-06', *, accept_reversed=False, latest_go_live=False, d
     start=date(month+'-01'); days=calendar.monthrange(start.year,start.month)[1];end=start+dt.timedelta(days=days-1)
     prev=(start-dt.timedelta(days=1)).strftime('%Y-%m'); ramp_dates=ramp_dates or {}
     validate_manager_hierarchy()
+    fx_rates = load_fx_rates()
+    fx_by_rep = {}
+    for rep in ROSTER:
+        hr = HR[rep['hr_id']]
+        source = f"HR row {hr['source_row']}"
+        country = fx_country_key(hr.get('Country Code'), source)
+        if country not in fx_rates:
+            raise ValueError(f'Missing FX rate for {country} referenced by {source}')
+        fx_by_rep[rep['hr_id']] = fx_rates[country]
     account=[]; events=[]; trace=[]
     for cid,opps in OG.items():
         wins=[r for r in opps if r['opportunity_stage']=='Closed Won' or (accept_reversed and r['closed_won_date'])]
@@ -162,7 +201,7 @@ def calculate(month='2026-06', *, accept_reversed=False, latest_go_live=False, d
         band=BANDS.get(role,dict(m1=1,m2=1))
         commission=payout(band['m1'],band['m2'])+spiff if isic else 0
         revised=payout(1.3,1.5)+spiff if role=='SMB Account Executive' else commission
-        reps.append(dict(name=r['name'],hr_id=r['hr_id'],crm_owner_id=r['crm_owner_id'],role=role,manager=h['Manager - ID'],hr_source_row=h['source_row'],role_start=str(rs),employment_days=employed_days,prorated_quota=quota,ramping=ramping,ramp_floor=floor,ae_before_employment=ae_all,ae_pay_eligible=ae_pay,am_existing=am,production=production,paid_credit=paid_credit,manager_credit=manager_credit,retention_may=may,retention_june=jun,spiff=spiff,new_rollup=0.,existing_rollup=0.,commission_usd=commission,repriced_usd=revised,currency=FX[h['Country Code']]['Code'],fx=FX[h['Country Code']]['1 USD =']))
+        reps.append(dict(name=r['name'],hr_id=r['hr_id'],crm_owner_id=r['crm_owner_id'],role=role,manager=h['Manager - ID'],hr_source_row=h['source_row'],role_start=str(rs),employment_days=employed_days,prorated_quota=quota,ramping=ramping,ramp_floor=floor,ae_before_employment=ae_all,ae_pay_eligible=ae_pay,am_existing=am,production=production,paid_credit=paid_credit,manager_credit=manager_credit,retention_may=may,retention_june=jun,spiff=spiff,new_rollup=0.,existing_rollup=0.,commission_usd=commission,repriced_usd=revised,currency=fx_by_rep[r['hr_id']]['Code'],fx=fx_by_rep[r['hr_id']]['1 USD =']))
     rh={r['hr_id']:r for r in reps}
     for ic in reps:
         if ic['role'] not in ICS:continue
@@ -177,7 +216,11 @@ def calculate(month='2026-06', *, accept_reversed=False, latest_go_live=False, d
             if r['role']=='Head of Sales & AM':r['commission_usd']+=r['existing_rollup']*c['Standard Payout 2']
             if not r['employment_days']:r['commission_usd']=0
             r['repriced_usd']=r['commission_usd']
-        r['commission_local']=r['commission_usd']*r['fx'];r['repricing_delta']=r['repriced_usd']-r['commission_usd']
+        local = r['commission_usd'] * r['fx']
+        if not math.isfinite(local):
+            raise ValueError(f"Non-finite local commission for HR row {r['hr_source_row']} ({r['currency']})")
+        r['commission_local'] = local
+        r['repricing_delta'] = r['repriced_usd'] - r['commission_usd']
     return account,events,reps,trace
 
 if __name__=='__main__':
