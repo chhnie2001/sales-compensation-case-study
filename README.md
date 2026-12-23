@@ -59,7 +59,7 @@ The scenario changes SMB AE marginal tier multipliers to 1.3× and 1.5×. It is 
 - Day-level employment eligibility and prorated ramp guarantees
 - Marginal accelerator bands, isolated repricing, hierarchical rollups and FX
 - Source-row traces, reconciliation controls, failure on duplicate keys and incomplete future-month data
-- FX country keys are matched without case or surrounding whitespace; duplicate keys, missing rates, invalid rates and non-finite local payouts fail before reports are replaced
+- FX country keys are matched without case or surrounding whitespace; duplicate keys, missing rates, invalid rates (including non-unit USD conversion rates) and non-finite local payouts fail before reports are replaced
 
 ## What is preserved from the original project?
 

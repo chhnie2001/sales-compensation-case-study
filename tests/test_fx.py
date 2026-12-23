@@ -90,6 +90,22 @@ class FxTests(unittest.TestCase):
         self.run_fixture(lambda data: data[FX][2].__setitem__(1, ' '),
                          'Missing or invalid FX currency code for GB')
 
+    def test_usd_destination_must_have_unit_fx_rate(self):
+        for currency, rate in (('USD', 0.8), (' usd ', 1.2), ('Usd', 0.999)):
+            with self.subTest(currency=currency, rate=rate):
+                def mutate(data):
+                    data[FX][2][1:] = [currency, rate]
+                self.run_fixture(mutate, 'must equal 1 when destination currency is USD')
+
+    def test_unit_rate_usd_destination_keeps_usd_payouts(self):
+        def mutate(data):
+            data[FX][2][1:] = ['USD', 1.0]
+
+        reps = self.run_fixture(mutate)
+        self.assertTrue(all(rep['currency'] == 'USD' for rep in reps))
+        self.assertTrue(all(rep['commission_local'] == rep['commission_usd'] for rep in reps))
+        self.assertEqual(round(sum(rep['commission_local'] for rep in reps), 2), 1164.80)
+
     def test_local_conversion_overflow_leaves_prior_exports_intact(self):
         self.run_fixture(lambda data: data[FX][2].__setitem__(2, 1e308),
                          'Non-finite local commission')

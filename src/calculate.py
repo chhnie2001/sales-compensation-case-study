@@ -82,6 +82,8 @@ def load_fx_rates():
         currency = row.get('Code')
         if not isinstance(currency, str) or not currency.strip():
             raise ValueError(f'Missing or invalid FX currency code for {country} in {source}')
+        if currency.strip().upper() == 'USD' and rate != 1:
+            raise ValueError(f'FX rate for {country} in {source} must equal 1 when destination currency is USD')
         rates[country] = row
     return rates
 
