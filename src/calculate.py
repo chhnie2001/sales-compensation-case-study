@@ -12,6 +12,21 @@ def date(v): return dt.date.fromisoformat(v) if v else None
 def rows(name):
     a=D[name]; indices=SOURCE_ROWS.get(name) or list(range(1,len(a)+1))
     return [dict(zip(a[0],r),source_row=indices[i]) for i,r in enumerate(a[1:],1)]
+def unique_role_rules(entries, table):
+    """Never silently select the last plan rule for a role."""
+    rules = {}
+    source_rows = {}
+    for role, source_row, rule in entries:
+        if role in rules:
+            raise ValueError(
+                f'Duplicate role rule {role!r} in {table}: '
+                f'rows {source_rows[role]} and {source_row}; review before payroll'
+            )
+        rules[role] = rule
+        source_rows[role] = source_row
+    return rules
+
+
 def export(name,data):
     (R/'working'/f'{name}.json').write_text(json.dumps(data,default=str,ensure_ascii=False,indent=2))
     if data:
@@ -20,19 +35,32 @@ def export(name,data):
             c=csv.DictWriter(f,fieldnames=fields);c.writeheader();c.writerows(data)
 ROSTER=rows('1. Sales Roster'); HR={r['hr_id']:r for r in rows('2. HR Export')}
 CRM={r['crm_owner_id']:dict(r,hr=HR[r['hr_id']]) for r in ROSTER}
-COMP={r['Role']:r for r in rows('5. Compensation')}
+COMP=unique_role_rules(
+    ((r['Role'], r['source_row'], r) for r in rows('5. Compensation')),
+    '5. Compensation',
+)
 OPP=rows('8. Opportunity Export'); SHIFTS=rows('9. App Export'); BILL=rows('10. Billing Export')
 MAP=rows('7. Opportunity to ID Mapping'); BYCRM={r['crm_account_id']:r for r in MAP}
 APPCRM={r['app_account_id']:r['crm_account_id'] for r in MAP}; BILLCRM={r['billing_account_id']:r['crm_account_id'] for r in MAP}
 ICS={'SMB Account Executive','ENT Account Executive','SMB Account Manager','ENT Account Manager'}
+ramp_rows=unique_role_rules(
+    ((r['Role'], r['source_row'], r) for r in rows('4. Ramp Terms') if r['Role'] in ICS),
+    '4. Ramp Terms',
+)
 RAMP={}
-for r in rows('4. Ramp Terms'):
-    if r['Role'] in ICS:
-        perc=re.findall(r'(\d+)%',r['Start Date Ramp Terms'])
-        if len(perc)!=2:raise ValueError('Unrecognised ramp terms; review rule text before refresh: '+r['Role'])
-        RAMP[r['Role']]=[int(x)/100 for x in perc]
-BANDS={r[0]:dict(low=r[3],high=r[4],m1=r[5],m2=r[8]) for r in D['6. Accelerators'] if r[0] in ('SMB Account Executive','ENT Account Executive') and isinstance(r[3],(int,float))}
-SPIFF={r[0]:r[3] for r in D['6. Accelerators'] if r[0] in ('SMB Account Manager','ENT Account Manager') and isinstance(r[3],(int,float))}
+for role,r in ramp_rows.items():
+    perc=re.findall(r'(\d+)%',r['Start Date Ramp Terms'])
+    if len(perc)!=2:raise ValueError('Unrecognised ramp terms; review rule text before refresh: '+role)
+    RAMP[role]=[int(x)/100 for x in perc]
+accelerator_rows=D['6. Accelerators']
+accelerator_indices=SOURCE_ROWS.get('6. Accelerators') or list(range(1,len(accelerator_rows)+1))
+numeric_accelerators=unique_role_rules(
+    ((r[0], accelerator_indices[i], r) for i,r in enumerate(accelerator_rows)
+     if r[0] in ICS and isinstance(r[3],(int,float))),
+    '6. Accelerators',
+)
+BANDS={role:dict(low=r[3],high=r[4],m1=r[5],m2=r[8]) for role,r in numeric_accelerators.items() if role in ('SMB Account Executive','ENT Account Executive')}
+SPIFF={role:r[3] for role,r in numeric_accelerators.items() if role in ('SMB Account Manager','ENT Account Manager')}
 def group(data,key):
     g=collections.defaultdict(list)
     for r in data:g[key(r)].append(r)
